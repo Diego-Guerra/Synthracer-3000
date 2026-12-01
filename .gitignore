@@ -1,0 +1,43 @@
+# AI / Assistant & internal session workflow files
+AGENTS.md
+PLAN.md
+LOGS.md
+.gemini/
+.claude/
+.cursor/
+.antigravity/
+
+# macOS & OS clutter
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Editor / IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# PSPSDK build intermediates & compiled outputs (rebuild with ./build.sh or make)
+*.o
+*.elf
+*.prx
+PARAM.SFO
+EBOOT.PBP
+prx/volmon.S
+prx/volmon_exports.c
+
+# User runtime saves, caches, personal music & custom media
+settings.cfg
+scores.cfg
+albums_cache.bin
+music/
+media/
+*.mp3
+*.wav
+*.log
+*.tmp
