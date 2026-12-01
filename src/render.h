@@ -104,6 +104,7 @@ typedef struct {
 
     char toast_msg[96];
     float toast_timer;
+    float theme_badge_timer;
     char usb_status[96];
 } RenderState;
 
@@ -134,6 +135,7 @@ typedef enum {
     SETTING_UI_SIZE,
     SETTING_GLOW,
     SETTING_SPEED,
+    SETTING_STEER_SPEED,
     SETTING_MAX_ACCEL,
     SETTING_SFX_VOL,
     SETTING_SFX_BUFF_VOL,

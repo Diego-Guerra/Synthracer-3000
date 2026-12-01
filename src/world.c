@@ -222,17 +222,95 @@ static void draw_natural_constellation_slot(float t_offset, float period, float 
     }
 }
 
+/* Draws a 4-point starburst sparkle (plus optional diagonal rays) for sky stars */
+static void draw_star_flare(float sx, float sy, float arm_len, uint32_t core_col, uint32_t ray_col, int eight_point) {
+    draw_glow_line(sx - arm_len, sy, sx + arm_len, sy, ray_col, ray_col, 0.5f);
+    draw_glow_line(sx, sy - arm_len, sx, sy + arm_len, ray_col, ray_col, 0.5f);
+    if (eight_point && arm_len >= 2.2f) {
+        float d = arm_len * 0.55f;
+        draw_line(sx - d, sy - d, sx + d, sy + d, ray_col);
+        draw_line(sx - d, sy + d, sx + d, sy - d, ray_col);
+    }
+    draw_rect(sx - 0.9f, sy - 0.9f, 1.8f, 1.8f, core_col);
+}
+
+/* Main-menu-only easter egg star twinkling "I hope you enjoy" in ITU Morse code. */
+static float morse_star_intensity(float t) {
+    static const char k_morse[] = ".. / .... --- .--. . / -.-- --- ..- / . -. .--- --- -.--";
+    const float u = 0.14f;
+    float total = 0.0f;
+    for (int i = 0; k_morse[i]; i++) {
+        char c = k_morse[i];
+        if (c == '.') total += 2.0f * u;
+        else if (c == '-') total += 4.0f * u;
+        else if (c == ' ' || c == '/') total += 2.0f * u;
+    }
+    total += 14.0f * u;
+    float phase = fmodf(t, total);
+    float cur = 0.0f;
+    for (int i = 0; k_morse[i]; i++) {
+        char c = k_morse[i];
+        if (c == '.' || c == '-') {
+            float on_len = (c == '.') ? u : (3.0f * u);
+            if (phase >= cur && phase < cur + on_len) {
+                float p = (phase - cur) / on_len;
+                if (p < 0.15f) return p / 0.15f;
+                if (p > 0.85f) return (1.0f - p) / 0.15f;
+                return 1.0f;
+            }
+            cur += on_len + u;
+        } else if (c == ' ' || c == '/') {
+            cur += 2.0f * u;
+            if (phase < cur) return 0.0f;
+        }
+    }
+    return 0.0f;
+}
+
 static void draw_sky_constellations_and_meteors(const ZonePalette *pal, const RenderState *st) {
-    /* Ambient twinkling background stars */
-    for (int i = 0; i < 34; i++) {
-        uint32_t h = (uint32_t)(i * 2654435761u);
-        float sx = (float)(h % 480) - st->stick_x * 10.0f;
+    /* Rich multi-layer twinkling background stars + star-shaped sparkles */
+    for (int i = 0; i < 76; i++) {
+        uint32_t h = (uint32_t)(i * 2654435761u ^ 0x9E3779B9u);
+        float sx = (float)(h % 480) - st->stick_x * (6.0f + (float)(i % 3) * 3.0f);
         if (sx < 0.0f) sx += 480.0f;
         if (sx >= 480.0f) sx -= 480.0f;
-        float sy = (float)((h >> 9) % (int)(HORIZON_Y - 22.0f)) + 6.0f;
-        float tw = 0.40f + 0.60f * sinf(st->sky_time * 2.1f + (float)i * 1.37f);
-        uint8_t a = (uint8_t)((110.0f + st->energy * 100.0f) * tw);
-        draw_rect(sx, sy, 1.5f, 1.5f, abgr(255, 244, 255, a));
+        float sy = (float)((h >> 9) % (int)(HORIZON_Y - 14.0f)) + 5.0f;
+        float spd = 1.6f + (float)((h >> 20) % 7) * 0.48f;
+        float raw = 0.5f + 0.5f * sinf(st->sky_time * spd + (float)i * 1.73f);
+        float tw = 0.22f + 0.78f * raw * raw;
+        uint8_t a = (uint8_t)fminf(255.0f, (115.0f + st->energy * 110.0f) * tw);
+
+        uint32_t col;
+        switch ((h >> 4) & 3u) {
+            case 0:  col = abgr(255, 248, 255, a); break;
+            case 1:  col = abgr(175, 235, 255, a); break;
+            case 2:  col = abgr(255, 226, 175, a); break;
+            default: col = abgr(255, 196, 235, a); break;
+        }
+
+        if ((i % 4) == 0) {
+            float arm = 2.0f + tw * 2.4f;
+            uint32_t ray = (col & 0x00FFFFFFu) | ((uint32_t)(a * 3u / 4u) << 24);
+            draw_star_flare(sx, sy, arm, col, ray, (h & 8u) != 0);
+        } else if ((i & 1) == 0) {
+            draw_rect(sx, sy, 1.6f, 1.6f, col);
+        } else {
+            draw_rect(sx, sy, 1.1f, 1.1f, col);
+        }
+    }
+
+    /* Secret star visible only in Main Menu: twinkles "I hope you enjoy" in Morse code */
+    if (st->ui_mode == UI_MODE_MAIN_MENU) {
+        float pulse = morse_star_intensity(st->sky_time);
+        float mx = 456.0f - st->stick_x * 10.0f;
+        float my = 38.0f;
+        uint8_t core_a = (uint8_t)(42.0f + 213.0f * pulse);
+        uint8_t ray_a  = (uint8_t)(28.0f + 195.0f * pulse);
+        if (pulse > 0.05f) {
+            draw_circle_glow(mx, my, 4.5f + pulse * 5.0f, abgr(255, 235, 175, (uint8_t)(85.0f * pulse)), abgr(0, 0, 0, 0));
+        }
+        draw_star_flare(mx, my, 1.8f + pulse * 4.4f,
+                        abgr(255, 250, 225, core_a), abgr(255, 225, 145, ray_a), 1);
     }
 
     /* Independent drifting constellations that fade in and out naturally regardless of songs or zones */
@@ -251,7 +329,7 @@ static void draw_sky_constellations_and_meteors(const ZonePalette *pal, const Re
         float ty = sy0 - 11.0f;
         uint8_t a = (uint8_t)((1.0f - fabsf(p * 2.0f - 1.0f)) * 240.0f);
         draw_glow_line(tx, ty, sx0, sy0, abgr(255, 255, 255, a), rgb_col(pal->sun_top, (uint8_t)(a * 0.7f)), 1.3f);
-        draw_rect(sx0 - 1.5f, sy0 - 1.5f, 3.0f, 3.0f, abgr(255, 255, 255, a));
+        draw_star_flare(sx0, sy0, 2.8f, abgr(255, 255, 255, a), rgb_col(pal->sun_top, (uint8_t)(a * 0.8f)), 1);
     }
 }
 
@@ -391,6 +469,26 @@ static void draw_wireframe_mountains(const AppConfig *cfg, const ZonePalette *pa
     static const float k_peaks[21] = {
         6, 18, 10, 28, 14, 7, 22, 34, 12, 21, 8, 31, 18, 11, 25, 14, 20, 9, 26, 12, 6
     };
+    uint32_t far_fill = lerp_col(pal->sky_top, pal->ui_accent, 0.10f, 220);
+    uint32_t far_rim  = rgb_col(pal->ui_accent, 90);
+    float far_shift = fmodf(-pan_x * 13.0f - 90.0f, 520.0f);
+    if (far_shift > 0.0f) far_shift -= 520.0f;
+    for (int i = 0; i < 24; i++) {
+        float x0 = (float)i * 34.0f + far_shift;
+        float x1 = x0 + 34.0f;
+        if (x1 < -4.0f || x0 > (float)SCREEN_W + 4.0f) continue;
+        float y0 = horizon_y - k_peaks[(i + 5) % 20] * scale_h * 1.28f;
+        float y1 = horizon_y - k_peaks[(i + 6) % 20] * scale_h * 1.28f;
+        ColorVertex *fv = (ColorVertex *)sceGuGetMemory(4 * sizeof(ColorVertex));
+        fv[0].color = far_fill; fv[0].x = x0; fv[0].y = y0;        fv[0].z = 0.0f;
+        fv[1].color = far_fill; fv[1].x = x1; fv[1].y = y1;        fv[1].z = 0.0f;
+        fv[2].color = far_fill; fv[2].x = x0; fv[2].y = horizon_y; fv[2].z = 0.0f;
+        fv[3].color = far_fill; fv[3].x = x1; fv[3].y = horizon_y; fv[3].z = 0.0f;
+        sceGuDisable(GU_TEXTURE_2D);
+        sceGuDrawArray(GU_TRIANGLE_STRIP, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 4, 0, fv);
+        draw_line(x0, y0, x1, y1, far_rim);
+    }
+
     uint32_t fill_col = lerp_col(pal->sky_top, pal->grid_color, 0.14f, 255);
     uint8_t wire_a = (uint8_t)fminf(245.0f, 145.0f + bass * 95.0f * fminf(cfg->glow_intensity, 1.2f));
     uint32_t wire_col = rgb_col(pal->grid_color, wire_a);
@@ -427,14 +525,29 @@ static void draw_wireframe_mountains(const AppConfig *cfg, const ZonePalette *pa
 static void draw_skyline_blocks(const ZonePalette *pal, float pan_x, float horizon_y, int count, float max_h) {
     uint32_t sil = lerp_col(pal->sky_top, pal->ui_accent, 0.12f, 245);
     uint32_t rim = rgb_col(pal->grid_color, 175);
+    uint32_t win_a = rgb_col(pal->sun_top, 145);
+    uint32_t win_b = rgb_col(pal->ui_accent, 155);
     float shift = -pan_x * 20.0f;
     for (int i = 0; i < count; i++) {
         uint32_t h = (uint32_t)(i * 1103515245u + 12345u);
         float bw = 16.0f + (float)(h % 16);
         float bh = 12.0f + (float)((h >> 6) % (int)max_h);
         float bx = (float)i * (480.0f / (float)count) + shift;
-        draw_rect(bx, horizon_y - bh, bw, bh, sil);
-        draw_rect_outline(bx, horizon_y - bh, bw, bh, rim);
+        float top_y = horizon_y - bh;
+        draw_rect(bx, top_y, bw, bh, sil);
+        draw_rect_outline(bx, top_y, bw, bh, rim);
+        /* Lit horizon skyline window bands & rooftop spires */
+        for (int wy = 4; wy + 3 < (int)bh; wy += 6) {
+            if (((h >> (wy & 15)) & 3u) != 0u) {
+                draw_line(bx + 3.0f, top_y + (float)wy, bx + bw - 3.0f, top_y + (float)wy,
+                          ((wy + i) & 1) ? win_a : win_b);
+            }
+        }
+        if ((i % 3) == 0 && bh > 20.0f) {
+            float sx = bx + bw * 0.5f;
+            draw_line(sx, top_y, sx, top_y - 8.0f, rim);
+            draw_rect(sx - 1.0f, top_y - 9.0f, 2.0f, 2.0f, win_b);
+        }
     }
 }
 
@@ -520,15 +633,31 @@ static void draw_zone_landmarks(const AppConfig *cfg, const ZonePalette *pal,
     switch (zone) {
         case ZONE_DESERT:
             draw_wireframe_mountains(cfg, pal, pan_x, horizon_y, bass, 1.15f);
+            /* Distant desert sandstone buttes & saguaro silhouettes */
+            for (int b = 0; b < 3; b++) {
+                float bx = (b == 0 ? 74.0f : (b == 1 ? 336.0f : 422.0f)) + shift;
+                float bh = 16.0f + (float)((b * 7) % 10);
+                draw_rect(bx - 16.0f, horizon_y - bh, 32.0f, bh, abgr(24, 10, 26, 235));
+                draw_glow_line(bx - 21.0f, horizon_y, bx - 15.0f, horizon_y - bh, wire, glow, 0.8f);
+                draw_glow_line(bx - 15.0f, horizon_y - bh, bx + 15.0f, horizon_y - bh, acc, glow, 0.9f);
+                draw_glow_line(bx + 15.0f, horizon_y - bh, bx + 21.0f, horizon_y, wire, glow, 0.8f);
+            }
+            for (int c = 0; c < 4; c++) {
+                float cx = (c < 2 ? (34.0f + (float)c * 88.0f) : (292.0f + (float)(c - 2) * 104.0f)) + shift;
+                draw_line(cx, horizon_y, cx, horizon_y - 12.0f, wire);
+                draw_line(cx - 3.0f, horizon_y - 7.0f, cx + 3.0f, horizon_y - 7.0f, wire);
+            }
             break;
 
         case ZONE_CANYON:
             draw_wireframe_mountains(cfg, pal, pan_x, horizon_y, bass, 1.35f);
-            /* Flat-top canyon mesas along the horizon */
+            /* Striated flat-top canyon mesas along the horizon */
             for (int m = 0; m < 4; m++) {
                 float mx = 55.0f + (float)m * 112.0f + shift;
                 float mh = 22.0f + (float)((m * 13) % 14);
                 draw_rect(mx - 24.0f, horizon_y - mh, 48.0f, mh, abgr(26, 10, 22, 235));
+                draw_line(mx - 24.0f, horizon_y - mh * 0.65f, mx + 24.0f, horizon_y - mh * 0.65f, wire);
+                draw_line(mx - 25.0f, horizon_y - mh * 0.35f, mx + 25.0f, horizon_y - mh * 0.35f, rgb_col(pal->sun_bottom, 165));
                 draw_glow_line(mx - 32.0f, horizon_y, mx - 22.0f, horizon_y - mh, acc, glow, 1.0f);
                 draw_glow_line(mx - 22.0f, horizon_y - mh, mx + 22.0f, horizon_y - mh, acc, glow, 1.0f);
                 draw_glow_line(mx + 22.0f, horizon_y - mh, mx + 32.0f, horizon_y, acc, glow, 1.0f);
@@ -537,51 +666,93 @@ static void draw_zone_landmarks(const AppConfig *cfg, const ZonePalette *pal,
 
         case ZONE_FOREST:
             draw_wireframe_mountains(cfg, pal, pan_x, horizon_y, bass, 0.85f);
-            /* Dense towering distant evergreen skyline along horizon */
+            /* Multi-layer misty evergreen ridgelines + subtle fireflies */
+            for (int i = 0; i < 28; i++) {
+                float px = (float)i * 18.0f + shift - 6.0f;
+                float ph = 24.0f + (float)((i * 29) % 16);
+                draw_line(px, horizon_y - ph, px - 10.0f, horizon_y, rgb_col(pal->grid_color, 95));
+                draw_line(px, horizon_y - ph, px + 10.0f, horizon_y, rgb_col(pal->grid_color, 95));
+            }
             for (int i = 0; i < 36; i++) {
                 float px = (float)i * 14.0f + shift - 12.0f;
                 float ph = 18.0f + (float)((i * 37) % 18);
                 draw_line(px, horizon_y - ph, px - 9.0f, horizon_y, wire);
                 draw_line(px, horizon_y - ph, px + 9.0f, horizon_y, wire);
             }
+            for (int f = 0; f < 10; f++) {
+                float fx = 28.0f + (float)((f * 47) % 424) + sinf(time_sec * 1.4f + (float)f) * 8.0f + shift;
+                float fy = horizon_y - 5.0f - (float)((f * 19) % 16) + cosf(time_sec * 2.1f + (float)f) * 3.0f;
+                uint8_t fa = (uint8_t)(110.0f + 120.0f * (0.5f + 0.5f * sinf(time_sec * 3.2f + (float)f * 1.7f)));
+                draw_rect(fx, fy, 1.5f, 1.5f, rgb_col(pal->sun_top, fa));
+            }
             break;
 
         case ZONE_HIGHWAY:
             draw_wireframe_mountains(cfg, pal, pan_x, horizon_y, bass, 0.92f);
-            /* Distant highway radar masts */
+            /* Distant highway truss overpass + radar masts with blinking beacons */
+            draw_glow_line(145.0f + shift, horizon_y - 11.0f, 335.0f + shift, horizon_y - 11.0f, acc, glow, 1.0f);
+            draw_line(145.0f + shift, horizon_y - 8.0f, 335.0f + shift, horizon_y - 8.0f, wire);
+            for (int p = 0; p < 5; p++) {
+                float px = 160.0f + (float)p * 40.0f + shift;
+                draw_line(px, horizon_y - 8.0f, px, horizon_y, wire);
+            }
             for (int t = 0; t < 3; t++) {
                 float rx = 85.0f + (float)t * 155.0f + shift;
                 draw_line(rx - 4.0f, horizon_y, rx, horizon_y - 38.0f, wire);
                 draw_line(rx + 4.0f, horizon_y, rx, horizon_y - 38.0f, wire);
+                draw_line(rx - 2.5f, horizon_y - 18.0f, rx + 2.5f, horizon_y - 18.0f, wire);
                 draw_glow_line(rx - 6.0f, horizon_y - 30.0f, rx + 6.0f, horizon_y - 30.0f, acc, glow, 0.9f);
+                if (fmodf(time_sec * 2.2f + (float)t * 0.6f, 2.0f) < 1.0f) {
+                    draw_rect(rx - 1.5f, horizon_y - 40.0f, 3.0f, 3.0f, abgr(255, 65, 85, 255));
+                }
             }
             break;
 
         case ZONE_COAST:
             draw_wireframe_mountains(cfg, pal, pan_x, horizon_y, bass, 0.55f);
-            /* Ocean horizon waves + Lighthouse with sweeping beam */
-            for (int w = 0; w < 6; w++) {
-                float wy = horizon_y - 2.0f - (float)w * 2.2f;
-                draw_line(18.0f + (float)w * 35.0f + shift, wy, 155.0f + (float)w * 42.0f + shift, wy, rgb_col(pal->grid_color, 135));
+            /* Ocean horizon waves + animated moonlight water shimmer + Lighthouse with sweeping beam */
+            for (int w = 0; w < 8; w++) {
+                float wy = horizon_y - 1.5f - (float)w * 2.0f;
+                float wob = sinf(time_sec * 1.9f + (float)w * 0.8f) * 6.0f;
+                draw_line(16.0f + (float)w * 30.0f + shift + wob, wy,
+                          160.0f + (float)w * 38.0f + shift + wob, wy, rgb_col(pal->grid_color, 145));
+                draw_glow_line(212.0f + wob * 0.5f - (float)(8 - w) * 3.0f, wy,
+                               268.0f + wob * 0.5f + (float)(8 - w) * 3.0f, wy,
+                               rgb_col(pal->sun_top, (uint8_t)(85 + w * 12)), glow, 0.6f);
             }
             {
                 float lx = 390.0f + shift;
-                draw_glow_line(lx - 6.0f, horizon_y, lx - 3.0f, horizon_y - 44.0f, wire, glow, 1.0f);
-                draw_glow_line(lx + 6.0f, horizon_y, lx + 3.0f, horizon_y - 44.0f, wire, glow, 1.0f);
+                draw_rect(lx - 18.0f, horizon_y - 8.0f, 36.0f, 8.0f, abgr(14, 14, 34, 235));
+                draw_line(lx - 22.0f, horizon_y, lx - 14.0f, horizon_y - 8.0f, wire);
+                draw_line(lx + 14.0f, horizon_y - 8.0f, lx + 22.0f, horizon_y, wire);
+                draw_glow_line(lx - 6.0f, horizon_y - 8.0f, lx - 3.0f, horizon_y - 44.0f, wire, glow, 1.0f);
+                draw_glow_line(lx + 6.0f, horizon_y - 8.0f, lx + 3.0f, horizon_y - 44.0f, wire, glow, 1.0f);
+                draw_line(lx - 4.5f, horizon_y - 26.0f, lx + 4.5f, horizon_y - 26.0f, acc);
                 draw_rect(lx - 4.0f, horizon_y - 50.0f, 8.0f, 6.0f, rgb_col(pal->sun_top, 255));
-                float beam_dx = cosf(time_sec * 1.4f) * 85.0f;
-                draw_glow_line(lx, horizon_y - 47.0f, lx + beam_dx, horizon_y - 68.0f, rgb_col(pal->sun_top, 165), glow, 3.0f);
+                draw_circle_glow(lx, horizon_y - 47.0f, 10.0f, rgb_col(pal->sun_top, 120), abgr(0, 0, 0, 0));
+                float beam_dx = cosf(time_sec * 1.4f) * 95.0f;
+                draw_glow_line(lx, horizon_y - 47.0f, lx + beam_dx, horizon_y - 72.0f, rgb_col(pal->sun_top, 175), glow, 3.2f);
             }
             break;
 
         case ZONE_INDUSTRIAL:
             draw_skyline_blocks(pal, pan_x, horizon_y, 14, 24.0f);
-            /* Twin refinery smokestacks + bridge crane silhouettes */
+            /* Overhead pipe gantry + Twin refinery smokestacks with rising vapor rings */
+            draw_glow_line(98.0f + shift, horizon_y - 22.0f, 382.0f + shift, horizon_y - 22.0f, wire, glow, 0.8f);
+            draw_line(98.0f + shift, horizon_y - 26.0f, 382.0f + shift, horizon_y - 26.0f, acc);
             for (int c = 0; c < 2; c++) {
                 float sx = (c == 0 ? 105.0f : 375.0f) + shift;
                 draw_rect(sx - 5.0f, horizon_y - 54.0f, 10.0f, 54.0f, abgr(18, 14, 22, 240));
                 draw_rect_outline(sx - 5.0f, horizon_y - 54.0f, 10.0f, 54.0f, wire);
                 draw_glow_line(sx - 6.0f, horizon_y - 44.0f, sx + 6.0f, horizon_y - 44.0f, acc, glow, 1.1f);
+                draw_line(sx - 5.0f, horizon_y - 34.0f, sx + 5.0f, horizon_y - 34.0f, rgb_col(pal->sun_top, 190));
+                for (int p = 0; p < 3; p++) {
+                    float age = fmodf(time_sec * 0.7f + (float)p * 0.33f + (float)c * 0.4f, 1.0f);
+                    float px = sx + age * 14.0f + sinf(time_sec * 2.0f + (float)p) * 3.0f;
+                    float py = horizon_y - 58.0f - age * 26.0f;
+                    uint8_t pa = (uint8_t)((1.0f - age) * 145.0f);
+                    draw_rect_outline(px - 3.0f - age * 3.0f, py - 2.0f, 6.0f + age * 6.0f, 4.0f + age * 3.0f, rgb_col(pal->sun_top, pa));
+                }
             }
             break;
 
@@ -755,6 +926,15 @@ static void draw_zone_landmarks(const AppConfig *cfg, const ZonePalette *pal,
         case ZONE_CITY:
         default:
             draw_skyline_blocks(pal, pan_x, horizon_y, 20, 38.0f);
+            /* Iconic Synth City glowing skyway arch & monorail beam */
+            draw_glow_line(56.0f + shift, horizon_y - 16.0f, 424.0f + shift, horizon_y - 16.0f, acc, glow, 1.0f);
+            draw_line(56.0f + shift, horizon_y - 13.0f, 424.0f + shift, horizon_y - 13.0f, wire);
+            for (int a = 0; a < 2; a++) {
+                float ax = (a == 0 ? 112.0f : 368.0f) + shift;
+                draw_glow_line(ax - 22.0f, horizon_y, ax, horizon_y - 46.0f, acc, glow, 1.0f);
+                draw_glow_line(ax + 22.0f, horizon_y, ax, horizon_y - 46.0f, acc, glow, 1.0f);
+                draw_line(ax - 12.0f, horizon_y - 24.0f, ax + 12.0f, horizon_y - 24.0f, wire);
+            }
             break;
     }
 }
@@ -961,12 +1141,19 @@ static void draw_prop_building(float wx, float wz, float vanish_x, float horizon
             draw_line(fx, sy0 + 2.0f, fx, sy1 - bh * 0.16f, dim_wire);
         }
         if (bw > 15.0f) {
-            float win_w = fmaxf(2.0f, bw * 0.16f);
-            float win_h = fmaxf(2.0f, bh * 0.08f);
-            draw_rect(sx0 + bw * 0.10f, sy0 + bh * 0.20f, win_w, win_h, accent_col);
-            draw_rect(sx0 + bw * 0.58f, sy0 + bh * 0.20f, win_w, win_h, wire_col);
-            draw_rect(sx0 + bw * 0.34f, sy0 + bh * 0.36f, win_w, win_h, accent_col);
-            draw_rect(sx0 + bw * 0.58f, sy0 + bh * 0.52f, win_w, win_h, accent_col);
+            float win_w = fmaxf(2.0f, bw * 0.14f);
+            float win_h = fmaxf(2.0f, bh * 0.075f);
+            for (int r = 0; r < 3; r++) {
+                for (int c = 0; c < 4; c++) {
+                    if (((r * 5 + c * 3 + variant) % 3) != 0) {
+                        uint32_t wc = ((r + c + variant) & 1) ? accent_col : wire_col;
+                        draw_rect(sx0 + bw * (0.09f + (float)c * 0.22f),
+                                  sy0 + bh * (0.18f + (float)r * 0.17f),
+                                  win_w, win_h, wc);
+                    }
+                }
+            }
+            draw_glow_line(sx0 + 1.0f, sy0 + bh * 0.14f, sx1 - 1.0f, sy0 + bh * 0.14f, accent_col, glow_col, 0.7f);
             draw_rect(sx0 + bw * 0.28f, sy1 - bh * 0.14f, bw * 0.44f, bh * 0.14f, abgr(20, 12, 42, 240));
             draw_wireframe_box(sx0 + bw * 0.28f, sy1 - bh * 0.14f, sx0 + bw * 0.72f, sy1, accent_col, glow_col);
         }
@@ -1032,20 +1219,22 @@ static void draw_prop_pine(float wx, float wz, float vanish_x, float horizon_y,
     if (bx + max_hw < -12.0f || bx - max_hw > (float)SCREEN_W + 12.0f) return;
 
     float bw = fmaxf(1.8f, h * 0.08f);
-    draw_rect(bx - bw, by - h * 0.22f, bw * 2.0f, h * 0.22f, abgr(28, 16, 18, 242));
-    for (int tier = 0; tier < 3; tier++) {
-        float t_top = ty + h * ((float)tier * 0.20f);
-        float t_bot = ty + h * (0.38f + (float)tier * 0.21f);
-        float hw = h * (0.18f + (float)tier * 0.09f);
+    draw_rect(bx - bw * 1.3f, by - 1.0f, bw * 2.6f, 2.5f, abgr(4, 2, 10, 175));
+    draw_rect(bx - bw, by - h * 0.24f, bw * 2.0f, h * 0.24f, abgr(34, 18, 20, 244));
+    draw_line(bx - bw * 0.3f, by - h * 0.22f, bx - bw * 0.3f, by, abgr(64, 34, 28, 220));
+    for (int tier = 0; tier < 4; tier++) {
+        float t_top = ty + h * ((float)tier * 0.14f);
+        float t_bot = ty + h * (0.30f + (float)tier * 0.17f);
+        float hw = h * (0.14f + (float)tier * 0.075f);
         ColorVertex *tri = (ColorVertex *)sceGuGetMemory(3 * sizeof(ColorVertex));
-        tri[0].color = abgr(14, 58, 36, 238); tri[0].x = bx;      tri[0].y = t_top; tri[0].z = 0.0f;
-        tri[1].color = abgr(9, 36, 26, 238);  tri[1].x = bx - hw; tri[1].y = t_bot; tri[1].z = 0.0f;
-        tri[2].color = abgr(6, 24, 18, 238);  tri[2].x = bx + hw; tri[2].y = t_bot; tri[2].z = 0.0f;
+        tri[0].color = abgr(16, 68, 42, 240); tri[0].x = bx;      tri[0].y = t_top; tri[0].z = 0.0f;
+        tri[1].color = abgr(9, 40, 28, 240);  tri[1].x = bx - hw; tri[1].y = t_bot; tri[1].z = 0.0f;
+        tri[2].color = abgr(6, 26, 18, 240);  tri[2].x = bx + hw; tri[2].y = t_bot; tri[2].z = 0.0f;
         sceGuDisable(GU_TEXTURE_2D);
         sceGuDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 3, 0, tri);
         draw_glow_line(bx, t_top, bx - hw, t_bot, wire_col, glow_col, 0.7f);
         draw_glow_line(bx, t_top, bx + hw, t_bot, wire_col, glow_col, 0.7f);
-        draw_line(bx - hw, t_bot, bx + hw, t_bot, accent_col);
+        draw_line(bx - hw, t_bot, bx + hw, t_bot, (tier == 3) ? accent_col : wire_col);
     }
 }
 
@@ -1061,35 +1250,56 @@ static void draw_prop_bush(float wx, float wz, float vanish_x, float horizon_y,
     float hw = h * 0.85f;
     if (bx + hw < -8.0f || bx - hw > (float)SCREEN_W + 8.0f) return;
     draw_rect(bx - hw, by - h * 0.65f, hw * 2.0f, h * 0.65f, abgr(10, 44, 28, 235));
-    draw_rect(bx - hw * 0.6f, ty, hw * 1.2f, h * 0.45f, abgr(16, 62, 38, 235));
+    draw_rect(bx - hw * 0.85f, by - h * 0.48f, hw * 0.65f, h * 0.42f, abgr(14, 56, 35, 235));
+    draw_rect(bx + hw * 0.20f, by - h * 0.48f, hw * 0.65f, h * 0.42f, abgr(14, 56, 35, 235));
+    draw_rect(bx - hw * 0.6f, ty, hw * 1.2f, h * 0.45f, abgr(18, 68, 42, 235));
     draw_rect_outline(bx - hw, by - h * 0.65f, hw * 2.0f, h * 0.65f, wire_col);
     draw_glow_line(bx - hw * 0.6f, ty, bx + hw * 0.6f, ty, accent_col, glow_col, 0.7f);
+    if (hw > 7.0f) {
+        draw_rect(bx - hw * 0.35f, by - h * 0.42f, 2.0f, 2.0f, accent_col);
+        draw_rect(bx + hw * 0.28f, by - h * 0.30f, 2.0f, 2.0f, accent_col);
+    }
 }
 
 static void draw_prop_mesa(float wx, float wz, float vanish_x, float horizon_y,
                            const RenderState *st, int curves_on, float height_w,
                            uint32_t wire_col, uint32_t glow_col, uint32_t acc_col) {
     float sx0, sy0, sx1, sy1;
-    draw_box_3d(wx, wz, 2.4f, height_w, 0.85f, vanish_x, horizon_y, st, curves_on,
-                abgr(32, 12, 22, 240), abgr(20, 8, 16, 240), abgr(48, 18, 30, 240),
+    draw_box_3d(wx, wz, 2.6f, height_w, 0.90f, vanish_x, horizon_y, st, curves_on,
+                abgr(34, 12, 22, 240), abgr(22, 8, 16, 240), abgr(52, 20, 32, 240),
                 wire_col, glow_col, acc_col, 0, &sx0, &sy0, &sx1, &sy1);
+    float w = sx1 - sx0, h = sy1 - sy0;
+    if (w > 8.0f && h > 8.0f) {
+        /* Stepped upper rock cap + sedimentary canyon strata lines */
+        draw_rect(sx0 + w * 0.18f, sy0 - h * 0.14f, w * 0.64f, h * 0.14f, abgr(42, 16, 26, 240));
+        draw_wireframe_box(sx0 + w * 0.18f, sy0 - h * 0.14f, sx0 + w * 0.82f, sy0, acc_col, glow_col);
+        draw_line(sx0 + 2.0f, sy0 + h * 0.32f, sx1 - 2.0f, sy0 + h * 0.32f, acc_col);
+        draw_line(sx0 + 2.0f, sy0 + h * 0.66f, sx1 - 2.0f, sy0 + h * 0.66f, wire_col);
+    }
 }
 
 static void draw_prop_industrial(float wx, float wz, float vanish_x, float horizon_y,
                                  const RenderState *st, int curves_on, float height_w,
                                  uint32_t wire_col, uint32_t glow_col, uint32_t acc_col) {
     float sx0, sy0, sx1, sy1;
-    draw_box_3d(wx, wz, 1.85f, height_w, 0.55f, vanish_x, horizon_y, st, curves_on,
+    draw_box_3d(wx, wz, 1.95f, height_w, 0.58f, vanish_x, horizon_y, st, curves_on,
                 abgr(16, 14, 24, 238), abgr(24, 18, 34, 238), abgr(32, 24, 44, 238),
                 wire_col, glow_col, acc_col, 1, &sx0, &sy0, &sx1, &sy1);
     float w = sx1 - sx0, h = sy1 - sy0;
     if (w > 10.0f && h > 10.0f) {
-        /* Twin industrial chimneys + glowing hazard strip */
-        draw_rect(sx0 + w * 0.16f, sy0 - h * 0.36f, w * 0.18f, h * 0.36f, abgr(26, 20, 32, 240));
-        draw_rect_outline(sx0 + w * 0.16f, sy0 - h * 0.36f, w * 0.18f, h * 0.36f, acc_col);
-        draw_rect(sx0 + w * 0.66f, sy0 - h * 0.36f, w * 0.18f, h * 0.36f, abgr(26, 20, 32, 240));
-        draw_rect_outline(sx0 + w * 0.66f, sy0 - h * 0.36f, w * 0.18f, h * 0.36f, acc_col);
-        draw_glow_line(sx0 + 2.0f, sy0 + h * 0.30f, sx1 - 2.0f, sy0 + h * 0.30f, acc_col, glow_col, 1.0f);
+        /* Twin industrial chimneys + diagonal pipe truss + pressure tank & hazard band */
+        draw_rect(sx0 + w * 0.16f, sy0 - h * 0.38f, w * 0.18f, h * 0.38f, abgr(26, 20, 32, 240));
+        draw_rect_outline(sx0 + w * 0.16f, sy0 - h * 0.38f, w * 0.18f, h * 0.38f, acc_col);
+        draw_rect(sx0 + w * 0.66f, sy0 - h * 0.38f, w * 0.18f, h * 0.38f, abgr(26, 20, 32, 240));
+        draw_rect_outline(sx0 + w * 0.66f, sy0 - h * 0.38f, w * 0.18f, h * 0.38f, acc_col);
+        draw_line(sx0 + w * 0.34f, sy0 - h * 0.20f, sx0 + w * 0.66f, sy0 - h * 0.20f, wire_col);
+        draw_glow_line(sx0 + 2.0f, sy0 + h * 0.28f, sx1 - 2.0f, sy0 + h * 0.28f, acc_col, glow_col, 1.0f);
+        draw_rect(sx0 + w * 0.14f, sy0 + h * 0.44f, w * 0.72f, h * 0.14f, abgr(255, 195, 45, 210));
+        draw_line(sx0 + 2.0f, sy0 + h * 0.72f, sx1 - 2.0f, sy0 + h * 0.90f, wire_col);
+        draw_line(sx1 - 2.0f, sy0 + h * 0.72f, sx0 + 2.0f, sy0 + h * 0.90f, wire_col);
+        if (fmodf(st->time_sec * 3.0f, 2.0f) < 1.0f) {
+            draw_rect(sx0 + w * 0.22f, sy0 - h * 0.42f, 2.5f, 2.5f, abgr(255, 70, 50, 255));
+        }
     }
 }
 
@@ -1103,10 +1313,15 @@ static void draw_prop_cactus(float wx, float wz, float vanish_x, float horizon_y
     if (h < 3.0f) return;
     float w = fmaxf(1.6f, h * 0.18f);
 
-    uint32_t body_fill = abgr(14, 65, 36, 238);
+    draw_rect(cx - w * 1.4f, base_y - 1.0f, w * 2.8f, 2.5f, abgr(4, 2, 10, 175));
+    uint32_t body_fill = abgr(14, 68, 38, 240);
     draw_rect(cx - w, top_y, w * 2.0f, h, body_fill);
     draw_rect_outline(cx - w, top_y, w * 2.0f, h, wire_col);
     draw_line(cx, top_y + 1.0f, cx, base_y, accent_col);
+    if (w > 2.5f) {
+        draw_line(cx - w * 0.45f, top_y + 2.0f, cx - w * 0.45f, base_y, abgr(28, 110, 62, 220));
+        draw_line(cx + w * 0.45f, top_y + 2.0f, cx + w * 0.45f, base_y, abgr(10, 48, 28, 220));
+    }
 
     if (h > 7.0f) {
         float arm_l_y = top_y + h * 0.48f;
@@ -1139,7 +1354,7 @@ static void draw_prop_palm(float wx, float wz, float vanish_x, float horizon_y,
 
     float bw = fmaxf(1.5f, h * 0.07f);
     ColorVertex *trunk = (ColorVertex *)sceGuGetMemory(4 * sizeof(ColorVertex));
-    uint32_t tr_col = abgr(26, 14, 42, 235);
+    uint32_t tr_col = abgr(28, 16, 46, 238);
     trunk[0].color = tr_col; trunk[0].x = tx - bw * 0.4f; trunk[0].y = ty; trunk[0].z = 0.0f;
     trunk[1].color = tr_col; trunk[1].x = tx + bw * 0.4f; trunk[1].y = ty; trunk[1].z = 0.0f;
     trunk[2].color = tr_col; trunk[2].x = bx - bw;        trunk[2].y = by; trunk[2].z = 0.0f;
@@ -1152,8 +1367,18 @@ static void draw_prop_palm(float wx, float wz, float vanish_x, float horizon_y,
     draw_glow_line(bx + bw * 0.7f, by, mx + bw * 0.5f, my, wire_col, glow_col, 0.7f);
     draw_glow_line(mx + bw * 0.5f, my, tx, ty, wire_col, glow_col, 0.7f);
 
+    if (h > 14.0f) {
+        for (int r = 1; r <= 5; r++) {
+            float t = (float)r / 6.0f;
+            float rx = bx + (tx - bx) * t;
+            float ry = by + (ty - by) * t;
+            float rw = bw * (1.0f - t * 0.55f);
+            draw_line(rx - rw, ry, rx + rw, ry, accent_col);
+        }
+    }
+
     if (h > 8.0f) {
-        float span = h * 0.46f;
+        float span = h * 0.48f;
         draw_rect(tx - 2.5f, ty - 1.0f, 2.5f, 2.5f, accent_col);
         draw_rect(tx + 0.5f, ty - 1.0f, 2.5f, 2.5f, accent_col);
         for (int side = -1; side <= 1; side += 2) {
@@ -1161,9 +1386,9 @@ static void draw_prop_palm(float wx, float wz, float vanish_x, float horizon_y,
             draw_glow_line(tx, ty, tx + sx * 0.65f, ty - span * 0.34f, accent_col, glow_col, 0.8f);
             draw_glow_line(tx + sx * 0.65f, ty - span * 0.34f, tx + sx * 0.95f, ty - span * 0.10f, accent_col, glow_col, 0.7f);
             draw_glow_line(tx, ty, tx + sx * 0.85f, ty - span * 0.05f, accent_col, glow_col, 0.8f);
-            draw_glow_line(tx + sx * 0.85f, ty - span * 0.05f, tx + sx * 1.05f, ty + span * 0.24f, wire_col, glow_col, 0.6f);
+            draw_glow_line(tx + sx * 0.85f, ty - span * 0.05f, tx + sx * 1.08f, ty + span * 0.26f, wire_col, glow_col, 0.6f);
             draw_glow_line(tx, ty, tx + sx * 0.62f, ty + span * 0.14f, wire_col, glow_col, 0.7f);
-            draw_glow_line(tx + sx * 0.62f, ty + span * 0.14f, tx + sx * 0.78f, ty + span * 0.46f, wire_col, glow_col, 0.6f);
+            draw_glow_line(tx + sx * 0.62f, ty + span * 0.14f, tx + sx * 0.80f, ty + span * 0.48f, wire_col, glow_col, 0.6f);
             draw_line(tx, ty, tx + sx * 0.32f, ty - span * 0.44f, accent_col);
         }
     }
@@ -1180,12 +1405,16 @@ static void draw_prop_diner(float wx, float wz, float vanish_x, float horizon_y,
     float w = sx1 - sx0, h = sy1 - sy0;
     if (w < 4.0f || h < 4.0f) return;
 
-    /* Cantilevered neon canopy roof */
+    /* Cantilevered neon canopy roof + retro sign fin */
     draw_rect(sx0 - 3.0f, sy0, w + 6.0f, h * 0.24f, abgr(24, 10, 42, 242));
     draw_wireframe_box(sx0 - 3.0f, sy0, sx1 + 3.0f, sy0 + h * 0.24f, accent_col, glow_col);
     draw_glow_line(sx0 - 4.0f, sy0 + h * 0.12f, sx1 + 4.0f, sy0 + h * 0.12f, abgr(255, 220, 80, 255), glow_col, 1.0f);
     if (w > 14.0f) {
-        draw_rect(sx0 + w * 0.14f, sy0 + h * 0.40f, w * 0.72f, h * 0.28f, accent_col);
+        draw_rect(sx0 + w * 0.18f, sy0 - h * 0.22f, w * 0.64f, h * 0.22f, abgr(18, 6, 36, 238));
+        draw_wireframe_box(sx0 + w * 0.18f, sy0 - h * 0.22f, sx0 + w * 0.82f, sy0, accent_col, glow_col);
+        draw_glow_line(sx0 + w * 0.24f, sy0 - h * 0.11f, sx0 + w * 0.76f, sy0 - h * 0.11f, abgr(255, 110, 200, 255), glow_col, 0.9f);
+        draw_rect(sx0 + w * 0.12f, sy0 + h * 0.36f, w * 0.76f, h * 0.30f, abgr(255, 205, 90, 225));
+        draw_wireframe_box(sx0 + w * 0.12f, sy0 + h * 0.36f, sx0 + w * 0.88f, sy0 + h * 0.66f, accent_col, 0);
         draw_rect(sx0 + w * 0.22f, sy0 + h * 0.72f, w * 0.10f, h * 0.28f, wire_col);
         draw_rect(sx0 + w * 0.68f, sy0 + h * 0.72f, w * 0.10f, h * 0.28f, wire_col);
     }
@@ -1232,8 +1461,12 @@ static void draw_prop_lodge(float wx, float wz, float vanish_x, float horizon_y,
     draw_glow_line(tx, ty, rx, by, wire_col, glow_col, 0.9f);
     draw_line(lx, by, rx, by, accent_col);
     if (w > 12.0f) {
-        draw_rect(bx - w * 0.18f, by - h * 0.34f, w * 0.36f, h * 0.24f, abgr(255, 190, 65, 235));
-        draw_rect(bx - w * 0.10f, ty + h * 0.28f, w * 0.20f, h * 0.18f, accent_col);
+        /* Loft window, timber beam, warm porch glow & stone chimney */
+        draw_rect(bx + w * 0.24f, ty + h * 0.14f, w * 0.10f, h * 0.26f, abgr(34, 24, 34, 240));
+        draw_line(lx + w * 0.22f, by - h * 0.45f, rx - w * 0.22f, by - h * 0.45f, wire_col);
+        draw_rect(bx - w * 0.18f, by - h * 0.34f, w * 0.36f, h * 0.26f, abgr(255, 190, 65, 240));
+        draw_rect_outline(bx - w * 0.18f, by - h * 0.34f, w * 0.36f, h * 0.26f, abgr(110, 65, 28, 255));
+        draw_rect(bx - w * 0.10f, ty + h * 0.26f, w * 0.20f, h * 0.18f, accent_col);
     }
 }
 
@@ -1411,10 +1644,35 @@ static void draw_prop_lamp(float wx, float wz, float vanish_x, float horizon_y,
     float bx, by, tx, ty;
     project_grid_pt(wx, wz, 0.0f,  vanish_x, horizon_y, st, curves_on, &bx, &by);
     project_grid_pt(wx, wz, 26.0f, vanish_x, horizon_y, st, curves_on, &tx, &ty);
-    float arm = (by - ty) * 0.28f * (side > 0 ? -1.0f : 1.0f);
-    draw_glow_line(bx, by, tx, ty, wire_col, glow_col, 0.7f);
-    draw_glow_line(tx, ty, tx + arm, ty, accent_col, glow_col, 1.1f);
-    draw_rect(tx + arm - 1.5f, ty, 3.0f, 2.5f, abgr(255, 240, 170, 255));
+    float h = by - ty;
+    if (h < 4.0f) return;
+
+    float s = (side > 0) ? -1.0f : 1.0f;
+    float arm = h * 0.28f * s;
+    float lx = tx + arm;
+    float pw = fmaxf(1.5f, h * 0.055f);
+
+    /* Concrete base plinth & tapered metallic pole */
+    draw_rect(bx - pw * 1.4f, by - fmaxf(1.5f, h * 0.07f), pw * 2.8f, fmaxf(1.5f, h * 0.07f), abgr(26, 22, 48, 240));
+    draw_glow_line(bx, by, tx, ty + h * 0.14f, wire_col, glow_col, 0.8f);
+    draw_line(bx + pw * 0.4f, by, tx + pw * 0.3f, ty + h * 0.14f, wire_col);
+    /* Curved goose-neck bracket & sculpted lamp head */
+    draw_glow_line(tx, ty + h * 0.14f, tx + arm * 0.45f, ty, accent_col, glow_col, 0.9f);
+    draw_glow_line(tx + arm * 0.45f, ty, lx, ty, accent_col, glow_col, 1.1f);
+    float hood_w = fmaxf(3.0f, h * 0.12f);
+    draw_rect(lx - hood_w * 0.5f, ty - 1.2f, hood_w, 2.2f, abgr(34, 28, 60, 245));
+    draw_rect(lx - hood_w * 0.35f, ty + 0.8f, hood_w * 0.70f, 2.0f, abgr(255, 242, 180, 255));
+
+    /* Volumetric light cone wash & warm bulb halo */
+    if (h > 10.0f) {
+        ColorVertex *cone = (ColorVertex *)sceGuGetMemory(3 * sizeof(ColorVertex));
+        cone[0].color = abgr(255, 235, 165, 62); cone[0].x = lx;                cone[0].y = ty + 2.0f; cone[0].z = 0.0f;
+        cone[1].color = abgr(255, 220, 140,  0); cone[1].x = lx - h * 0.24f;   cone[1].y = by;        cone[1].z = 0.0f;
+        cone[2].color = abgr(255, 220, 140,  0); cone[2].x = lx + h * 0.24f;   cone[2].y = by;        cone[2].z = 0.0f;
+        sceGuDisable(GU_TEXTURE_2D);
+        sceGuDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 3, 0, cone);
+    }
+    draw_circle_glow(lx, ty + 1.5f, fmaxf(3.5f, h * 0.18f), abgr(255, 235, 160, 95), abgr(0, 0, 0, 0));
 }
 
 /* 3D Road Obstacles (tailored by zone; cacti live strictly off-road!) */
@@ -1429,17 +1687,22 @@ static void draw_obstacle_barrier(float wx, float wz, float vanish_x, float hori
     float board_h = h * 0.56f;
     float d = fmaxf(2.0f, w * 0.14f);
     draw_rect(sx0 - 1.0f, sy1 - 1.5f, w + d + 2.0f, 3.0f, abgr(4, 2, 10, 195));
-    /* 3D top & side depth caps */
+    /* 3D top & side depth caps + steel legs with rubber feet */
     draw_rect(sx0 + d * 0.6f, sy0 - d * 0.5f, w, board_h, abgr(175, 58, 14, 240));
     draw_rect(sx0 + w * 0.14f, sy0 + board_h, fmaxf(1.5f, w * 0.12f), h - board_h, abgr(175, 175, 195, 240));
     draw_rect(sx1 - w * 0.26f, sy0 + board_h, fmaxf(1.5f, w * 0.12f), h - board_h, abgr(175, 175, 195, 240));
+    draw_rect(sx0 + w * 0.08f, sy1 - 2.0f, w * 0.24f, 2.0f, abgr(45, 45, 65, 245));
+    draw_rect(sx1 - w * 0.32f, sy1 - 2.0f, w * 0.24f, 2.0f, abgr(45, 45, 65, 245));
     draw_rect(sx0, sy0, w, board_h, abgr(255, 95, 25, 255));
-    draw_rect(sx0 + w * 0.22f, sy0 + 1.0f, w * 0.18f, board_h - 2.0f, abgr(250, 250, 255, 255));
-    draw_rect(sx0 + w * 0.60f, sy0 + 1.0f, w * 0.18f, board_h - 2.0f, abgr(250, 250, 255, 255));
+    draw_rect(sx0 + w * 0.18f, sy0 + 1.0f, w * 0.16f, board_h - 2.0f, abgr(250, 250, 255, 255));
+    draw_rect(sx0 + w * 0.44f, sy0 + 1.0f, w * 0.14f, board_h - 2.0f, abgr(255, 210, 40, 255));
+    draw_rect(sx0 + w * 0.68f, sy0 + 1.0f, w * 0.16f, board_h - 2.0f, abgr(250, 250, 255, 255));
     draw_rect_outline(sx0, sy0, w, board_h, abgr(255, 240, 180, 255));
 
     if (fmodf(st->time_sec * 6.0f, 2.0f) < 1.1f) {
         float bw = fmaxf(2.0f, w * 0.14f);
+        draw_circle_glow(sx0 + w * 0.19f, sy0 - bw * 0.5f, bw * 1.6f, abgr(255, 230, 60, 120), abgr(0, 0, 0, 0));
+        draw_circle_glow(sx1 - w * 0.19f, sy0 - bw * 0.5f, bw * 1.6f, abgr(255, 230, 60, 120), abgr(0, 0, 0, 0));
         draw_rect(sx0 + w * 0.12f, sy0 - bw, bw, bw, abgr(255, 230, 50, 255));
         draw_rect(sx1 - w * 0.26f, sy0 - bw, bw, bw, abgr(255, 230, 50, 255));
         draw_glow_line(sx0, sy0, sx1, sy0, abgr(255, 210, 60, 240), glow_col, 1.0f);
@@ -1458,8 +1721,8 @@ static void draw_obstacle_cone(float wx, float wz, float vanish_x, float horizon
         if (h < 3.0f) continue;
         float hw = fmaxf(2.0f, h * 0.40f);
 
-        draw_rect(cx - hw * 1.2f, by - 1.5f, hw * 2.4f, 2.5f, abgr(4, 2, 10, 190));
-        draw_rect(cx - hw * 1.12f, by - fmaxf(1.5f, h * 0.15f), hw * 2.24f, fmaxf(1.5f, h * 0.15f), abgr(200, 65, 18, 255));
+        draw_rect(cx - hw * 1.25f, by - 1.5f, hw * 2.5f, 2.5f, abgr(4, 2, 10, 195));
+        draw_rect(cx - hw * 1.15f, by - fmaxf(1.5f, h * 0.15f), hw * 2.30f, fmaxf(1.5f, h * 0.15f), abgr(200, 65, 18, 255));
         ColorVertex *cone = (ColorVertex *)sceGuGetMemory(4 * sizeof(ColorVertex));
         cone[0].color = abgr(255, 145, 45, 255); cone[0].x = cx - hw * 0.22f; cone[0].y = ty; cone[0].z = 0.0f;
         cone[1].color = abgr(215, 95, 22, 255);  cone[1].x = cx + hw * 0.22f; cone[1].y = ty; cone[1].z = 0.0f;
@@ -1467,8 +1730,10 @@ static void draw_obstacle_cone(float wx, float wz, float vanish_x, float horizon
         cone[3].color = abgr(175, 48, 12, 255);  cone[3].x = cx + hw;         cone[3].y = by - h * 0.12f; cone[3].z = 0.0f;
         sceGuDisable(GU_TEXTURE_2D);
         sceGuDrawArray(GU_TRIANGLE_STRIP, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 4, 0, cone);
-        draw_rect(cx - hw * 0.52f, ty + h * 0.34f, hw * 1.04f, fmaxf(1.5f, h * 0.22f), abgr(250, 252, 255, 255));
-        draw_glow_line(cx - hw * 0.22f, ty, cx - hw, by, abgr(255, 210, 140, 220), glow_col, 0.5f);
+        draw_rect(cx - hw * 0.44f, ty + h * 0.24f, hw * 0.88f, fmaxf(1.3f, h * 0.15f), abgr(250, 252, 255, 255));
+        draw_rect(cx - hw * 0.66f, ty + h * 0.50f, hw * 1.32f, fmaxf(1.3f, h * 0.16f), abgr(245, 248, 255, 250));
+        draw_glow_line(cx - hw * 0.22f, ty, cx - hw, by - h * 0.12f, abgr(255, 215, 150, 230), glow_col, 0.5f);
+        draw_line(cx + hw * 0.22f, ty, cx + hw, by - h * 0.12f, abgr(165, 55, 14, 235));
     }
 }
 
@@ -1526,18 +1791,23 @@ static void draw_obstacle_drums(float wx, float wz, float vanish_x, float horizo
     float dw = w * 0.44f;
     for (int d = 0; d < 2; d++) {
         float dx = (d == 0) ? sx0 : (sx1 - dw);
-        draw_rect(dx, sy0, dw * 0.6f, h, abgr(36, 36, 52, 250));
-        draw_rect(dx + dw * 0.6f, sy0, dw * 0.4f, h, abgr(20, 20, 30, 250));
-        draw_rect(dx, sy0 + h * 0.30f, dw, h * 0.26f, abgr(255, 200, 35, 255));
+        draw_rect(dx, sy0, dw * 0.6f, h, abgr(42, 42, 60, 250));
+        draw_rect(dx + dw * 0.6f, sy0, dw * 0.4f, h, abgr(20, 20, 32, 250));
+        draw_rect(dx, sy0 + h * 0.28f, dw, h * 0.26f, abgr(255, 200, 35, 255));
+        draw_line(dx, sy0 + h * 0.24f, dx + dw, sy0 + h * 0.24f, abgr(18, 16, 26, 255));
+        draw_line(dx, sy0 + h * 0.68f, dx + dw, sy0 + h * 0.68f, abgr(18, 16, 26, 255));
+        if (dw > 5.0f) {
+            draw_rect(dx + dw * 0.36f, sy0 + h * 0.35f, dw * 0.28f, fmaxf(1.5f, h * 0.12f), abgr(25, 20, 15, 255));
+        }
         draw_rect_outline(dx, sy0, dw, h, abgr(255, 165, 40, 230));
-        draw_glow_line(dx, sy0, dx + dw, sy0, abgr(255, 220, 90, 230), glow_col, 0.6f);
+        draw_glow_line(dx, sy0, dx + dw, sy0, abgr(255, 225, 100, 240), glow_col, 0.7f);
     }
 }
 
 static void draw_obstacle_deer(float wx, float wz, float vanish_x, float horizon_y,
                                const RenderState *st, int curves_on, float run_dir,
                                uint32_t wire_col, uint32_t glow_col) {
-    /* Forest running stag silhouette with animated legs & antlers */
+    /* Forest running stag silhouette with animated legs & branched antlers */
     float sx0, sy0, sx1, sy1;
     project_grid_pt(wx - 0.34f, wz, 11.5f, vanish_x, horizon_y, st, curves_on, &sx0, &sy0);
     project_grid_pt(wx + 0.34f, wz, 0.0f,  vanish_x, horizon_y, st, curves_on, &sx1, &sy1);
@@ -1548,13 +1818,16 @@ static void draw_obstacle_deer(float wx, float wz, float vanish_x, float horizon
     float cx = (sx0 + sx1) * 0.5f;
     float stride = sinf(st->time_sec * 14.0f) * h * 0.16f;
     uint32_t coat = abgr(175, 110, 48, 250);
+    uint32_t belly = abgr(220, 175, 125, 245);
     uint32_t rim  = abgr(255, 205, 120, 255);
 
     draw_rect(cx - w * 0.45f, sy1 - 1.5f, w * 0.90f, 3.0f, abgr(4, 2, 10, 200));
-    /* Torso */
+    /* Torso + pale underbelly + tail flash */
     float body_y = sy0 + h * 0.36f;
     float body_h = h * 0.28f;
     draw_rect(cx - w * 0.38f, body_y, w * 0.76f, body_h, coat);
+    draw_rect(cx - w * 0.30f, body_y + body_h * 0.68f, w * 0.60f, body_h * 0.32f, belly);
+    draw_rect(cx - s * w * 0.43f, body_y - h * 0.04f, fmaxf(1.5f, w * 0.10f), fmaxf(1.5f, body_h * 0.36f), abgr(250, 245, 235, 250));
     draw_rect_outline(cx - w * 0.38f, body_y, w * 0.76f, body_h, rim);
     /* Animated 4 legs */
     float leg_y = body_y + body_h;
@@ -1562,18 +1835,21 @@ static void draw_obstacle_deer(float wx, float wz, float vanish_x, float horizon
     draw_line(cx - w * 0.18f, leg_y, cx - w * 0.16f - stride, sy1, coat);
     draw_line(cx + w * 0.20f, leg_y, cx + w * 0.24f - stride, sy1, coat);
     draw_line(cx + w * 0.32f, leg_y, cx + w * 0.36f + stride, sy1, rim);
-    /* Raised neck, head & glowing antlers facing run_dir */
+    /* Raised neck, head, bright eye glint & multi-tine antlers */
     float head_x = cx + s * w * 0.44f;
     float head_y = sy0 + h * 0.14f;
     draw_glow_line(cx + s * w * 0.26f, body_y, head_x, head_y, rim, glow_col, 1.2f);
     draw_rect(head_x - w * 0.08f, head_y - h * 0.06f, w * 0.18f, h * 0.14f, coat);
-    draw_glow_line(head_x, head_y - h * 0.04f, head_x - s * w * 0.10f, sy0 - h * 0.12f, wire_col, glow_col, 0.8f);
-    draw_glow_line(head_x, head_y - h * 0.04f, head_x + s * w * 0.06f, sy0 - h * 0.14f, wire_col, glow_col, 0.8f);
+    draw_rect(head_x + s * w * 0.04f, head_y - h * 0.03f, 1.5f, 1.5f, abgr(255, 240, 120, 255));
+    draw_glow_line(head_x, head_y - h * 0.04f, head_x - s * w * 0.12f, sy0 - h * 0.14f, wire_col, glow_col, 0.8f);
+    draw_glow_line(head_x, head_y - h * 0.04f, head_x + s * w * 0.08f, sy0 - h * 0.16f, wire_col, glow_col, 0.8f);
+    draw_line(head_x - s * w * 0.05f, sy0 - h * 0.04f, head_x - s * w * 0.16f, sy0 - h * 0.06f, wire_col);
+    draw_line(head_x + s * w * 0.03f, sy0 - h * 0.06f, head_x + s * w * 0.14f, sy0 - h * 0.10f, wire_col);
 }
 
 static void draw_obstacle_log(float wx, float wz, float vanish_x, float horizon_y,
                               const RenderState *st, int curves_on) {
-    /* Forest 3D Fallen Log with bark ridges & end wood rings */
+    /* Forest 3D Fallen Log with bark grain, moss strip & concentric rings */
     float sx0, sy0, sx1, sy1;
     project_grid_pt(wx - 0.46f, wz, 7.2f, vanish_x, horizon_y, st, curves_on, &sx0, &sy0);
     project_grid_pt(wx + 0.46f, wz, 0.0f, vanish_x, horizon_y, st, curves_on, &sx1, &sy1);
@@ -1583,9 +1859,17 @@ static void draw_obstacle_log(float wx, float wz, float vanish_x, float horizon_
     draw_rect(sx0 - 1.0f, sy1 - 1.5f, w + 2.0f, 3.0f, abgr(4, 2, 10, 200));
     draw_rect(sx0, sy0 + h * 0.18f, w * 0.82f, h * 0.78f, abgr(92, 54, 28, 250));
     draw_rect(sx0, sy0 + h * 0.18f, w * 0.82f, h * 0.25f, abgr(128, 78, 40, 250));
+    draw_rect(sx0 + w * 0.14f, sy0 + h * 0.16f, w * 0.36f, fmaxf(1.5f, h * 0.14f), abgr(38, 130, 62, 235));
+    if (h > 6.0f) {
+        draw_line(sx0 + w * 0.08f, sy0 + h * 0.56f, sx0 + w * 0.64f, sy0 + h * 0.56f, abgr(62, 34, 16, 240));
+        draw_line(sx0 + w * 0.20f, sy0 + h * 0.78f, sx0 + w * 0.74f, sy0 + h * 0.78f, abgr(62, 34, 16, 240));
+    }
     draw_rect_outline(sx0, sy0 + h * 0.18f, w * 0.82f, h * 0.78f, abgr(70, 220, 120, 210));
     draw_rect(sx0 + w * 0.80f, sy0 + h * 0.20f, w * 0.20f, h * 0.74f, abgr(205, 165, 105, 255));
     draw_rect_outline(sx0 + w * 0.80f, sy0 + h * 0.20f, w * 0.20f, h * 0.74f, abgr(110, 75, 42, 255));
+    if (w > 12.0f) {
+        draw_rect_outline(sx0 + w * 0.85f, sy0 + h * 0.36f, w * 0.10f, h * 0.42f, abgr(150, 108, 62, 235));
+    }
 }
 
 static void draw_obstacle_tumbleweed(float wx, float wz, float vanish_x, float horizon_y,
@@ -1616,23 +1900,24 @@ static void draw_obstacle_tumbleweed(float wx, float wz, float vanish_x, float h
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDrawArray(GU_TRIANGLE_FAN, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 7, 0, bush);
 
-    /* Dusty twig rim & internal bramble texture (no bright neon glow!) */
+    /* Dusty twig rim & dense layered internal bramble texture (no bright neon glow!) */
     uint32_t twig = abgr(155, 106, 52, 245);
     uint32_t edge = abgr(215, 130, 58, 250);
     float rot = st->time_sec * 4.5f;
-    for (int i = 0; i < 6; i++) {
-        float a0 = rot + (float)i * (6.2831853f / 6.0f);
-        float a1 = rot + (float)(i + 1) * (6.2831853f / 6.0f);
-        draw_line(cx + cosf(a0) * r * 0.92f, cy + sinf(a0) * r * 0.92f,
-                  cx + cosf(a1) * r * 0.92f, cy + sinf(a1) * r * 0.92f, edge);
-        draw_line(cx + cosf(a0) * r * 0.85f, cy + sinf(a0) * r * 0.85f,
-                  cx + cosf(a0 + 2.1f) * r * 0.72f, cy + sinf(a0 + 2.1f) * r * 0.72f, twig);
+    for (int i = 0; i < 8; i++) {
+        float a0 = rot + (float)i * (6.2831853f / 8.0f);
+        float a1 = rot + (float)(i + 1) * (6.2831853f / 8.0f);
+        draw_line(cx + cosf(a0) * r * 0.94f, cy + sinf(a0) * r * 0.94f,
+                  cx + cosf(a1) * r * 0.94f, cy + sinf(a1) * r * 0.94f, edge);
+        draw_line(cx + cosf(a0) * r * 0.88f, cy + sinf(a0) * r * 0.88f,
+                  cx + cosf(a0 + 2.2f) * r * 0.72f, cy + sinf(a0 + 2.2f) * r * 0.72f, twig);
     }
+    draw_rect(cx - r * 1.35f, by - 1.5f, r * 0.45f, 1.5f, abgr(140, 96, 55, 135));
 }
 
 static void draw_obstacle_boulder(float wx, float wz, float vanish_x, float horizon_y,
                                   const RenderState *st, int curves_on, uint32_t wire_col) {
-    /* Multi-faceted 3D canyon/road boulder */
+    /* Multi-faceted 3D canyon/road boulder with sunlit ridge & fissure lines */
     float sx0, sy0, sx1, sy1;
     project_grid_pt(wx - 0.36f, wz, 8.8f, vanish_x, horizon_y, st, curves_on, &sx0, &sy0);
     project_grid_pt(wx + 0.36f, wz, 0.0f, vanish_x, horizon_y, st, curves_on, &sx1, &sy1);
@@ -1642,13 +1927,15 @@ static void draw_obstacle_boulder(float wx, float wz, float vanish_x, float hori
 
     draw_rect(sx0 - 1.0f, sy1 - 1.5f, w + 2.0f, 3.0f, abgr(4, 2, 10, 200));
     ColorVertex *rk = (ColorVertex *)sceGuGetMemory(5 * sizeof(ColorVertex));
-    rk[0].color = abgr(92, 62, 76, 250); rk[0].x = cx - w * 0.14f; rk[0].y = sy0;            rk[0].z = 0.0f;
-    rk[1].color = abgr(64, 42, 54, 250); rk[1].x = cx + w * 0.30f; rk[1].y = sy0 + h * 0.22f; rk[1].z = 0.0f;
-    rk[2].color = abgr(40, 26, 36, 250); rk[2].x = sx1;            rk[2].y = sy1;            rk[2].z = 0.0f;
+    rk[0].color = abgr(98, 66, 82, 250); rk[0].x = cx - w * 0.14f; rk[0].y = sy0;            rk[0].z = 0.0f;
+    rk[1].color = abgr(66, 44, 58, 250); rk[1].x = cx + w * 0.30f; rk[1].y = sy0 + h * 0.22f; rk[1].z = 0.0f;
+    rk[2].color = abgr(38, 24, 36, 250); rk[2].x = sx1;            rk[2].y = sy1;            rk[2].z = 0.0f;
     rk[3].color = abgr(48, 30, 42, 250); rk[3].x = sx0;            rk[3].y = sy1;            rk[3].z = 0.0f;
-    rk[4].color = abgr(78, 52, 66, 250); rk[4].x = sx0 + w * 0.12f; rk[4].y = sy0 + h * 0.32f; rk[4].z = 0.0f;
+    rk[4].color = abgr(84, 56, 70, 250); rk[4].x = sx0 + w * 0.12f; rk[4].y = sy0 + h * 0.32f; rk[4].z = 0.0f;
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDrawArray(GU_TRIANGLE_FAN, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 5, 0, rk);
+    draw_line(cx - w * 0.14f, sy0, cx - w * 0.04f, sy1, abgr(32, 18, 28, 220));
+    draw_line(cx - w * 0.04f, sy0 + h * 0.45f, sx1 - w * 0.12f, sy0 + h * 0.72f, abgr(115, 80, 96, 200));
     draw_line(sx0, sy1, sx0 + w * 0.12f, sy0 + h * 0.32f, wire_col);
     draw_line(sx0 + w * 0.12f, sy0 + h * 0.32f, cx - w * 0.14f, sy0, wire_col);
     draw_line(cx - w * 0.14f, sy0, cx + w * 0.30f, sy0 + h * 0.22f, wire_col);
@@ -1669,7 +1956,10 @@ static void draw_prop_bollard_pair(float wx, float wz, float vanish_x, float hor
     draw_rect(sx1 - pw, sy0, pw, h, abgr(35, 32, 58, 255));
     draw_rect(sx0, sy0 + h * 0.16f, pw, fmaxf(1.5f, h * 0.20f), acc_col);
     draw_rect(sx1 - pw, sy0 + h * 0.16f, pw, fmaxf(1.5f, h * 0.20f), acc_col);
+    draw_rect(sx0, sy0, pw, fmaxf(1.5f, h * 0.10f), abgr(255, 225, 90, 240));
+    draw_rect(sx1 - pw, sy0, pw, fmaxf(1.5f, h * 0.10f), abgr(255, 225, 90, 240));
     draw_glow_line(sx0 + pw * 0.5f, sy0 + h * 0.24f, sx1 - pw * 0.5f, sy0 + h * 0.24f, acc_col, glow_col, 0.8f);
+    draw_line(sx0 + pw * 0.5f, sy0 + h * 0.56f, sx1 - pw * 0.5f, sy0 + h * 0.56f, abgr(255, 210, 70, 210));
 }
 
 /* 3D Raised Neon Speed Boost Ramp + Pulsing Chevrons ("BOOST >>") */
@@ -1948,13 +2238,29 @@ static inline int world_curves_active(const AppConfig *cfg) {
     return cfg->road_curves_enabled;
 }
 
+/* Shared road-slot classifier used by both renderer/collision and Display autopilot. */
+static int world_slot_item_type(const AppConfig *cfg, int obj_id, uint32_t h, int *out_is_pickup) {
+    if ((obj_id & 1) != 0 || ((h >> 19) % 8u) > 1u) return 0;
+    int is_norm    = (cfg->game_mode == GAME_MODE_NORMAL);
+    int show_obs   = is_norm ? 1 : cfg->obstacles_enabled;
+    int buff_pct   = config_effective_buff_percent(cfg);
+    int show_buffs = (buff_pct > 0);
+    if (!show_obs && !show_buffs) return 0;
+
+    uint32_t r_mix = ((uint32_t)obj_id * 1103515245u + 12345u) >> 16;
+    int is_pickup = ((int)(r_mix % 100u) < buff_pct);
+    if ((is_pickup && !show_buffs) || (!is_pickup && !show_obs)) return 0;
+    if (out_is_pickup) *out_is_pickup = is_pickup;
+    return 1;
+}
+
 /* Draws far objects (front_pass == 0) or passed objects (front_pass == 1) with linear Z speed (zero stacking!) */
 static void draw_environment_pass(const AppConfig *cfg, RenderState *st, const ZonePalette *pal,
                                   ZoneId zone, float vanish_x, float horizon_y, int front_pass) {
     int is_norm    = (cfg->game_mode == GAME_MODE_NORMAL);
     int show_env   = is_norm ? 1 : cfg->env_objects_enabled;
     int show_obs   = is_norm ? 1 : cfg->obstacles_enabled;
-    int show_buffs = is_norm ? 1 : cfg->buffs_enabled;
+    int show_buffs = (config_effective_buff_percent(cfg) > 0);
     if (cfg->wave_enabled && !is_norm) return;
     if (!show_env && !show_obs && !show_buffs) return;
 
@@ -2000,10 +2306,16 @@ static void draw_environment_pass(const AppConfig *cfg, RenderState *st, const Z
             if (has_sidewalk && (obj_id & 1) == 0) {
                 draw_prop_lamp(-lamp_edge - st->stick_x * 0.8f, wz, vanish_x, horizon_y, st, curves_on, -1, wire_col, glow_col, acc_col);
                 draw_prop_lamp( lamp_edge - st->stick_x * 0.8f, wz, vanish_x, horizon_y, st, curves_on,  1, wire_col, glow_col, acc_col);
-            } else if (!has_sidewalk && (obj_id & 1) == 0 && fabsf(st->curve_amp) > 0.35f) {
-                int dir = (st->curve_amp >= 0.0f) ? 1 : -1;
-                float s_edge = (dir > 0) ? (-ROAD_HALF_W - 0.36f) : (ROAD_HALF_W + 0.36f);
-                draw_roadside_chevron(s_edge - st->stick_x * 0.8f, wz, vanish_x, horizon_y, st, curves_on, dir, wire_col, acc_col);
+            } else if (!has_sidewalk && (obj_id & 1) == 0) {
+                if (fabsf(st->curve_amp) > 0.35f) {
+                    int dir = (st->curve_amp >= 0.0f) ? 1 : -1;
+                    float s_edge = (dir > 0) ? (-ROAD_HALF_W - 0.36f) : (ROAD_HALF_W + 0.36f);
+                    draw_roadside_chevron(s_edge - st->stick_x * 0.8f, wz, vanish_x, horizon_y, st, curves_on, dir, wire_col, acc_col);
+                } else if (zone == ZONE_HIGHWAY || zone == ZONE_COAST ||
+                           ((zone == ZONE_DESERT || zone == ZONE_CANYON || zone == ZONE_FOREST) && (obj_id % 4) == 0)) {
+                    draw_prop_lamp(-lamp_edge - st->stick_x * 0.8f, wz, vanish_x, horizon_y, st, curves_on, -1, wire_col, glow_col, acc_col);
+                    draw_prop_lamp( lamp_edge - st->stick_x * 0.8f, wz, vanish_x, horizon_y, st, curves_on,  1, wire_col, glow_col, acc_col);
+                }
             }
 
             if (zone == ZONE_FOREST) {
@@ -2046,10 +2358,9 @@ static void draw_environment_pass(const AppConfig *cfg, RenderState *st, const Z
             }
         }
 
-        if ((show_obs || show_buffs) && !obj_is_collected(st, obj_id) && ((obj_id & 1) == 0) && ((h >> 19) % 8 <= 1)) {
+        int is_pickup = 0;
+        if (!obj_is_collected(st, obj_id) && world_slot_item_type(cfg, obj_id, h, &is_pickup)) {
             int lane_slot = (int)((h >> 22) % 3) - 1;
-            int is_pickup = ((h >> 28) % 3 == 0);
-            if ((is_pickup && !show_buffs) || (!is_pickup && !show_obs)) continue;
             int obs_kind = (int)((h >> 25) % 4);
             int is_car_obs = (!is_pickup) &&
                              (((zone == ZONE_NYC || zone == ZONE_TOKYO) && obs_kind <= 1) ||
@@ -3190,7 +3501,7 @@ void world_render_scene(const AppConfig *cfg, RenderState *st, const ZonePalette
 
 /* Computes Display Mode autopilot lane target: seeks pickups, dodges ~85% of obstacles, hits occasionally */
 float world_get_autopilot_target_x(const AppConfig *cfg, const RenderState *st) {
-    if (!cfg || !st || cfg->wave_enabled || (!cfg->obstacles_enabled && !cfg->buffs_enabled)) {
+    if (!cfg || !st || cfg->wave_enabled || (!cfg->obstacles_enabled && config_effective_buff_percent(cfg) <= 0)) {
         return st ? (0.24f * sinf(st->time_sec * 0.38f)) : 0.0f;
     }
 
@@ -3212,17 +3523,15 @@ float world_get_autopilot_target_x(const AppConfig *cfg, const RenderState *st) 
         for (int k = 0; k < span; k++) {
             int obj_id = base_slot - k;
             if (obj_is_collected(st, obj_id)) continue;
-            if ((obj_id & 1) != 0) continue;
             uint32_t h = (uint32_t)obj_id * 2654435761u;
-            if ((h >> 19) % 8 > 1) continue;
+            int is_pickup = 0;
+            if (!world_slot_item_type(cfg, obj_id, h, &is_pickup)) continue;
 
             float age = st->grid_phase - (float)obj_id;
             float wz = 0.175f * expf(((float)span - age) * 0.37f);
             if (wz < 0.26f || wz > 3.8f) continue;
 
             int lane_slot = (int)((h >> 22) % 3) - 1;
-            int is_pickup = ((h >> 28) % 3 == 0);
-            if ((is_pickup && !cfg->buffs_enabled) || (!is_pickup && !cfg->obstacles_enabled)) continue;
             int obs_kind = (int)((h >> 25) % 4);
             int is_car_obs = (!is_pickup) &&
                              (((zone == ZONE_NYC || zone == ZONE_TOKYO) && obs_kind <= 1) ||

@@ -243,7 +243,8 @@ static void apply_setting_delta(AppConfig *cfg, LoopingMedia *media, RenderState
             cfg->obstacles_enabled = !cfg->obstacles_enabled;
             break;
         case SETTING_BUFFS:
-            cfg->buffs_enabled = !cfg->buffs_enabled;
+            cfg->buff_rate = (BuffRateMode)((cfg->buff_rate + dir + BUFF_RATE_COUNT) % BUFF_RATE_COUNT);
+            cfg->buffs_enabled = (cfg->buff_rate != BUFF_RATE_OFF);
             break;
         case SETTING_CURVES:
             cfg->road_curves_enabled = !cfg->road_curves_enabled;
@@ -259,6 +260,7 @@ static void apply_setting_delta(AppConfig *cfg, LoopingMedia *media, RenderState
         case SETTING_THEME: {
             int tp = (cfg->theme_preset + dir + THEME_CUSTOM) % THEME_CUSTOM;
             config_apply_theme(cfg, (ThemePreset)tp);
+            st->theme_badge_timer = 0.95f;
             break;
         }
         case SETTING_UI_SIZE:
@@ -269,6 +271,9 @@ static void apply_setting_delta(AppConfig *cfg, LoopingMedia *media, RenderState
             break;
         case SETTING_SPEED:
             cfg->grid_speed = clampf_val(cfg->grid_speed + (float)dir * 0.2f, 0.2f, 3.0f);
+            break;
+        case SETTING_STEER_SPEED:
+            cfg->steer_speed = clampf_val(cfg->steer_speed + (float)dir * 0.2f, 0.6f, 2.5f);
             break;
         case SETTING_MAX_ACCEL: {
             static const float k_caps[7] = { 1.5f, 2.0f, 2.5f, 3.0f, 4.0f, 5.0f, 0.0f };
@@ -371,12 +376,12 @@ static void apply_setting_delta(AppConfig *cfg, LoopingMedia *media, RenderState
         case SETTING_SHOW_BAR:   cfg->show_progress_bar = !cfg->show_progress_bar; cfg->show_hud = 1; break;
         case SETTING_SHOW_METER: cfg->show_audio_meter = !cfg->show_audio_meter; cfg->show_hud = 1; break;
         case SETTING_SHOW_HINT:  cfg->show_controls_hint = !cfg->show_controls_hint; break;
-        case SETTING_ACCENT_R:   cfg->ui_accent.r = step_u8(cfg->ui_accent.r, dir * 16); cfg->theme_preset = THEME_CUSTOM; break;
-        case SETTING_ACCENT_G:   cfg->ui_accent.g = step_u8(cfg->ui_accent.g, dir * 16); cfg->theme_preset = THEME_CUSTOM; break;
-        case SETTING_ACCENT_B:   cfg->ui_accent.b = step_u8(cfg->ui_accent.b, dir * 16); cfg->theme_preset = THEME_CUSTOM; break;
-        case SETTING_GRID_R:     cfg->grid_color.r = step_u8(cfg->grid_color.r, dir * 16); cfg->theme_preset = THEME_CUSTOM; break;
-        case SETTING_GRID_G:     cfg->grid_color.g = step_u8(cfg->grid_color.g, dir * 16); cfg->theme_preset = THEME_CUSTOM; break;
-        case SETTING_GRID_B:     cfg->grid_color.b = step_u8(cfg->grid_color.b, dir * 16); cfg->theme_preset = THEME_CUSTOM; break;
+        case SETTING_ACCENT_R:   cfg->ui_accent.r = step_u8(cfg->ui_accent.r, dir * 16); cfg->theme_preset = THEME_CUSTOM; st->theme_badge_timer = 0.95f; break;
+        case SETTING_ACCENT_G:   cfg->ui_accent.g = step_u8(cfg->ui_accent.g, dir * 16); cfg->theme_preset = THEME_CUSTOM; st->theme_badge_timer = 0.95f; break;
+        case SETTING_ACCENT_B:   cfg->ui_accent.b = step_u8(cfg->ui_accent.b, dir * 16); cfg->theme_preset = THEME_CUSTOM; st->theme_badge_timer = 0.95f; break;
+        case SETTING_GRID_R:     cfg->grid_color.r = step_u8(cfg->grid_color.r, dir * 16); cfg->theme_preset = THEME_CUSTOM; st->theme_badge_timer = 0.95f; break;
+        case SETTING_GRID_G:     cfg->grid_color.g = step_u8(cfg->grid_color.g, dir * 16); cfg->theme_preset = THEME_CUSTOM; st->theme_badge_timer = 0.95f; break;
+        case SETTING_GRID_B:     cfg->grid_color.b = step_u8(cfg->grid_color.b, dir * 16); cfg->theme_preset = THEME_CUSTOM; st->theme_badge_timer = 0.95f; break;
         default: break;
     }
 }
@@ -412,8 +417,9 @@ static void update_simulation(const SceCtrlData *pad, const AppConfig *cfg, Rend
         vol_step_cd = 0.09f;
     }
 
-    if (st->vol_bar_timer > 0.0f) st->vol_bar_timer -= dt_sec;
-    if (st->toast_timer > 0.0f)   st->toast_timer -= dt_sec;
+    if (st->vol_bar_timer > 0.0f)    st->vol_bar_timer -= dt_sec;
+    if (st->toast_timer > 0.0f)      st->toast_timer -= dt_sec;
+    if (st->theme_badge_timer > 0.0f) st->theme_badge_timer -= dt_sec;
 
     /* Pause simulation cleanly when paused or browsing menus */
     if (st->ui_mode != UI_MODE_PLAYER && st->ui_mode != UI_MODE_MAIN_MENU) {
@@ -635,10 +641,13 @@ static void update_simulation(const SceCtrlData *pad, const AppConfig *cfg, Rend
 
     if (st->ui_mode == UI_MODE_PLAYER) {
         if (cfg->scene_mode == SCENE_SYNTHWAVE_CRUISER || cfg->game_mode == GAME_MODE_NORMAL || is_display) {
+            float diff_steer = 1.0f + (diff_spd - 1.0f) * 0.30f;
+            float free_steer = (cfg->game_mode != GAME_MODE_NORMAL) ? cfg->steer_speed : 1.0f;
+            float lateral_spd = 2.40f * diff_steer * free_steer * stun_mul;
             if (is_display) {
                 float auto_tx = world_get_autopilot_target_x(cfg, st);
                 float diff_x = auto_tx - st->car_x;
-                float max_step = dt_sec * 1.45f * stun_mul;
+                float max_step = dt_sec * (2.15f * diff_steer * free_steer * stun_mul);
                 float move_x = clampf_val(diff_x, -max_step, max_step);
                 st->car_x = clampf_val(st->car_x + move_x, -1.0f, 1.0f);
                 float aim_steer = clampf_val(diff_x * 1.75f, -0.78f, 0.78f);
@@ -646,7 +655,7 @@ static void update_simulation(const SceCtrlData *pad, const AppConfig *cfg, Rend
                 st->stick_x = st->stick_x * 0.85f + aim_steer * 0.15f;
             } else {
                 float target_tilt = drive_x;
-                st->car_x = clampf_val(st->car_x + drive_x * dt_sec * 1.6f * stun_mul, -1.0f, 1.0f);
+                st->car_x = clampf_val(st->car_x + drive_x * dt_sec * lateral_spd, -1.0f, 1.0f);
                 st->car_tilt = st->car_tilt * 0.82f + target_tilt * 0.18f;
             }
         }
@@ -830,9 +839,7 @@ static void handle_player_input(AppConfig *cfg,
         int next_tp = ((int)cfg->theme_preset + 1) % THEME_CUSTOM;
         config_apply_theme(cfg, (ThemePreset)next_tp);
         audio_play_sfx(SFX_MENU_MOVE);
-        char tmsg[64];
-        snprintf(tmsg, sizeof(tmsg), "Theme: %.36s", config_theme_name(cfg->theme_preset));
-        set_toast(st, tmsg);
+        st->theme_badge_timer = 0.95f;
     }
     if (pressed & PSP_CTRL_CIRCLE) {
         audio_play_sfx(SFX_MENU_CONFIRM);

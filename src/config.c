@@ -517,10 +517,12 @@ void config_set_defaults(AppConfig *cfg) {
     cfg->env_objects_enabled = 1;
     cfg->obstacles_enabled = 1;
     cfg->buffs_enabled = 1;
+    cfg->buff_rate = BUFF_RATE_AUTO;
     cfg->road_curves_enabled = 1;
 
     cfg->glow_intensity = 1.2f;
     cfg->grid_speed = 1.0f;
+    cfg->steer_speed = 1.0f;
     cfg->max_accel_mult = 5.0f;
     cfg->sfx_volume = 1.4f;
     cfg->sfx_buff_volume = 1.4f;
@@ -648,6 +650,48 @@ float config_difficulty_score_mult(DifficultyLevel diff) {
     }
 }
 
+const char *config_buff_rate_name(BuffRateMode rate) {
+    switch (rate) {
+        case BUFF_RATE_HIGH:   return "High";
+        case BUFF_RATE_NORMAL: return "Normal";
+        case BUFF_RATE_LOW:    return "Low";
+        case BUFF_RATE_RARE:   return "Rare";
+        case BUFF_RATE_OFF:    return "OFF";
+        case BUFF_RATE_AUTO:
+        default:               return "Auto (Diff)";
+    }
+}
+
+int config_difficulty_buff_percent(DifficultyLevel diff) {
+    switch (diff) {
+        case DIFF_CHILL:     return 40;
+        case DIFF_CRUISE:    return 35;
+        case DIFF_TURBO:     return 28;
+        case DIFF_OUTRUN:    return 22;
+        case DIFF_HYPER:     return 17;
+        case DIFF_OVERDRIVE: return 13;
+        case DIFF_NIGHTMARE: return 9;
+        case DIFF_MACH:      return 6;
+        default:             return 35;
+    }
+}
+
+int config_effective_buff_percent(const AppConfig *cfg) {
+    if (!cfg) return 35;
+    if (cfg->game_mode == GAME_MODE_NORMAL) {
+        return config_difficulty_buff_percent(cfg->difficulty);
+    }
+    if (!cfg->buffs_enabled || cfg->buff_rate == BUFF_RATE_OFF) return 0;
+    switch (cfg->buff_rate) {
+        case BUFF_RATE_HIGH:   return 50;
+        case BUFF_RATE_NORMAL: return 33;
+        case BUFF_RATE_LOW:    return 18;
+        case BUFF_RATE_RARE:   return 8;
+        case BUFF_RATE_AUTO:
+        default:               return config_difficulty_buff_percent(cfg->difficulty);
+    }
+}
+
 static float parse_sfx_vol(const char *val) {
     float v = (float)atof(val);
     if (v < 0.0f) v = 0.0f;
@@ -722,12 +766,24 @@ int config_load(AppConfig *cfg, const char *path) {
             cfg->obstacles_enabled = atoi(val) != 0;
         } else if (strcmp(key, "buffs_enabled") == 0) {
             cfg->buffs_enabled = atoi(val) != 0;
+            if (!cfg->buffs_enabled) cfg->buff_rate = BUFF_RATE_OFF;
+        } else if (strcmp(key, "buff_rate") == 0) {
+            int br = atoi(val);
+            if (br >= 0 && br < BUFF_RATE_COUNT) {
+                cfg->buff_rate = (BuffRateMode)br;
+                cfg->buffs_enabled = (cfg->buff_rate != BUFF_RATE_OFF);
+            }
         } else if (strcmp(key, "road_curves_enabled") == 0) {
             cfg->road_curves_enabled = atoi(val) != 0;
         } else if (strcmp(key, "glow_intensity") == 0) {
             cfg->glow_intensity = (float)atof(val);
         } else if (strcmp(key, "grid_speed") == 0) {
             cfg->grid_speed = (float)atof(val);
+        } else if (strcmp(key, "steer_speed") == 0) {
+            float ss = (float)atof(val);
+            if (ss < 0.6f) ss = 0.6f;
+            if (ss > 2.5f) ss = 2.5f;
+            cfg->steer_speed = ss;
         } else if (strcmp(key, "max_accel_mult") == 0) {
             cfg->max_accel_mult = (float)atof(val);
         } else if (strcmp(key, "sfx_volume") == 0) {
@@ -820,9 +876,11 @@ int config_save(const AppConfig *cfg, const char *path) {
     fprintf(f, "env_objects_enabled=%d\n", cfg->env_objects_enabled);
     fprintf(f, "obstacles_enabled=%d\n", cfg->obstacles_enabled);
     fprintf(f, "buffs_enabled=%d\n", cfg->buffs_enabled);
+    fprintf(f, "buff_rate=%d\n", (int)cfg->buff_rate);
     fprintf(f, "road_curves_enabled=%d\n", cfg->road_curves_enabled);
     fprintf(f, "glow_intensity=%.2f\n", cfg->glow_intensity);
     fprintf(f, "grid_speed=%.2f\n", cfg->grid_speed);
+    fprintf(f, "steer_speed=%.2f\n", cfg->steer_speed);
     fprintf(f, "max_accel_mult=%.2f\n", cfg->max_accel_mult);
     fprintf(f, "sfx_volume=%.2f\n", cfg->sfx_volume);
     fprintf(f, "sfx_buff_volume=%.2f\n", cfg->sfx_buff_volume);

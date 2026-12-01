@@ -63,6 +63,16 @@ typedef enum {
     SCENE_COUNT = 3
 } VisualSceneMode;
 
+typedef enum {
+    BUFF_RATE_AUTO = 0,
+    BUFF_RATE_HIGH = 1,
+    BUFF_RATE_NORMAL = 2,
+    BUFF_RATE_LOW = 3,
+    BUFF_RATE_RARE = 4,
+    BUFF_RATE_OFF = 5,
+    BUFF_RATE_COUNT = 6
+} BuffRateMode;
+
 /* Parody sports car models for Synthwave Cruiser mode. */
 typedef enum {
     CAR_APEX_NS_ZERO = 0,   /* NSX-inspired */
@@ -145,11 +155,13 @@ typedef struct {
     int env_objects_enabled; /* Freeplay toggle (always ON in Normal Mode) */
     int obstacles_enabled;   /* Freeplay toggle (always ON in Normal Mode) */
     int buffs_enabled;       /* Freeplay toggle (always ON in Normal Mode) */
+    BuffRateMode buff_rate;  /* Freeplay buff spawn frequency (Normal Mode uses BUFF_RATE_AUTO) */
     int road_curves_enabled; /* 1 = winding synthwave curves */
 
     /* Visual dynamics */
     float glow_intensity;    /* Pulse/glow power (always changeable) */
     float grid_speed;
+    float steer_speed;       /* Freeplay lateral steering speed multiplier (0.6f..2.5f) */
     float max_accel_mult;    /* Freeplay cap for progressive forward stick boost (5.0f default, 0.0f = Unlimited) */
     float sfx_volume;        /* 0.0f .. 2.0f retro UI/menu SFX gain */
     float sfx_buff_volume;   /* 0.0f .. 2.0f pickup/buff SFX gain (0 = OFF) */
@@ -197,6 +209,9 @@ const char *config_difficulty_name(DifficultyLevel diff);
 const char *config_difficulty_desc(DifficultyLevel diff);
 float config_difficulty_speed_mult(DifficultyLevel diff);
 float config_difficulty_score_mult(DifficultyLevel diff);
+const char *config_buff_rate_name(BuffRateMode rate);
+int config_difficulty_buff_percent(DifficultyLevel diff);
+int config_effective_buff_percent(const AppConfig *cfg);
 
 #define MAX_SCORE_ALBUMS 128
 

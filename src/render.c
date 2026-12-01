@@ -1742,14 +1742,21 @@ static void draw_volume_bar(const RenderState *st, const ZonePalette *pal) {
 }
 
 static void draw_bottom_theme_badge(const AppConfig *cfg, const RenderState *st, const ZonePalette *pal) {
+    if (st->theme_badge_timer <= 0.0f) return;
+    float alpha = (st->theme_badge_timer < 0.35f) ? (st->theme_badge_timer / 0.35f) : 1.0f;
+    if (alpha > 1.0f) alpha = 1.0f;
+    uint8_t bg_a = (uint8_t)(190.0f * alpha);
+    uint8_t bd_a = (uint8_t)(200.0f * alpha);
+    uint8_t tx_a = (uint8_t)(245.0f * alpha);
+    if (tx_a < 4) return;
     char tbuf[48];
     snprintf(tbuf, sizeof(tbuf), "THEME: %.26s", config_theme_name(cfg->theme_preset));
     float tw = measure_text_w(0.78f, tbuf) + 12.0f;
     float tx = (SCREEN_W - tw) * 0.5f;
     float ty = (st->vol_bar_timer > 0.0f) ? 245.0f : 256.0f;
-    draw_rect(tx, ty, tw, 12.0f, abgr(8, 4, 18, 190));
-    draw_rect_outline(tx, ty, tw, 12.0f, rgb_col(pal->ui_accent, 200));
-    draw_text_shadow(tx + 6.0f, ty + 2.0f, 0.78f, rgb_col(pal->sun_top, 245), tbuf);
+    draw_rect(tx, ty, tw, 12.0f, abgr(8, 4, 18, bg_a));
+    draw_rect_outline(tx, ty, tw, 12.0f, rgb_col(pal->ui_accent, bd_a));
+    draw_text_shadow(tx + 6.0f, ty + 2.0f, 0.78f, rgb_col(pal->sun_top, tx_a), tbuf);
 }
 
 static void draw_controls_hint(const AppConfig *cfg, const RenderState *st, const ZonePalette *pal) {
@@ -2354,6 +2361,7 @@ static const SettingId k_gp_free[] = {
     SETTING_BUFFS,
     SETTING_CURVES,
     SETTING_SPEED,
+    SETTING_STEER_SPEED,
     SETTING_MAX_ACCEL
 };
 
@@ -2469,13 +2477,14 @@ static void format_setting_row(const AppConfig *cfg, SettingId sid, char *label,
         case SETTING_CAR_THEME:  strcpy(label, "Car Match Theme");   snprintf(val, 28, "< %s >", cfg->car_match_theme ? "Yes" : "No"); break;
         case SETTING_ENV:        strcpy(label, "Buildings & Props"); snprintf(val, 28, "< %s >", cfg->env_objects_enabled ? "ON" : "OFF"); break;
         case SETTING_OBS:        strcpy(label, "Road Obstacles");    snprintf(val, 28, "< %s >", cfg->obstacles_enabled ? "ON" : "OFF"); break;
-        case SETTING_BUFFS:      strcpy(label, "Road Buffs");        snprintf(val, 28, "< %s >", cfg->buffs_enabled ? "ON" : "OFF"); break;
+        case SETTING_BUFFS:      strcpy(label, "Road Buff Rate");    snprintf(val, 28, "< %.18s >", config_buff_rate_name(cfg->buff_rate)); break;
         case SETTING_CURVES:     strcpy(label, "Road Curves");       snprintf(val, 28, "< %s >", cfg->road_curves_enabled ? "ON" : "OFF"); break;
         case SETTING_MEDIA:      strcpy(label, "Uploaded Media");    snprintf(val, 28, "< %.18s >", me ? me->name : "(none)"); break;
         case SETTING_THEME:      strcpy(label, "Theme Preset");      snprintf(val, 28, "< %.18s >", config_theme_name(cfg->theme_preset)); break;
         case SETTING_UI_SIZE:    strcpy(label, "Settings UI Size");  snprintf(val, 28, "< %s >", cfg->settings_ui_large ? "LARGE" : "COMPACT"); break;
         case SETTING_GLOW:       strcpy(label, "Pulse / Glow Power");snprintf(val, 28, "< %.1fx >", cfg->glow_intensity); break;
         case SETTING_SPEED:      strcpy(label, "Grid Scroll Speed"); snprintf(val, 28, "< %.1fx >", cfg->grid_speed); break;
+        case SETTING_STEER_SPEED:strcpy(label, "Steering Speed");    snprintf(val, 28, "< %.1fx >", cfg->steer_speed); break;
         case SETTING_MAX_ACCEL:
             strcpy(label, "Max Accel Mult");
             if (cfg->max_accel_mult <= 0.0f) strcpy(val, "< Unlimited >");
