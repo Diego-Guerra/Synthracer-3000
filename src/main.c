@@ -597,7 +597,7 @@ static void update_simulation(const SceCtrlData *pad, const AppConfig *cfg, Rend
     st->grid_phase += speed * dt_sec * 1.4f;
     st->time_sec += dt_sec;
 
-    int curves_on = (cfg->game_mode == GAME_MODE_NORMAL) ? 1 : cfg->road_curves_enabled;
+    int curves_on = cfg->road_curves_enabled;
     if (curves_on) {
         /* Less frequent sweeping curves with clean straightaways between turns */
         float wave = sinf(st->time_sec * 0.16f);

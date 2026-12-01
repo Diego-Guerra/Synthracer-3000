@@ -1945,7 +1945,7 @@ static void draw_roadside_chevron(float wx, float wz, float vanish_x, float hori
 }
 
 static inline int world_curves_active(const AppConfig *cfg) {
-    return (cfg->game_mode == GAME_MODE_NORMAL) ? 1 : cfg->road_curves_enabled;
+    return cfg->road_curves_enabled;
 }
 
 /* Draws far objects (front_pass == 0) or passed objects (front_pass == 1) with linear Z speed (zero stacking!) */

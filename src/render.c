@@ -2339,8 +2339,7 @@ static const SettingId k_gp_norm[] = {
     SETTING_SKIP_ZONE,
     SETTING_CAR,
     SETTING_CAR_THEME,
-    SETTING_SPEED,
-    SETTING_MAX_ACCEL
+    SETTING_CURVES
 };
 
 static const SettingId k_gp_free[] = {
