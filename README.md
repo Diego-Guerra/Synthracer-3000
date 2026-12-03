@@ -24,6 +24,16 @@
 
 ---
 
+<div align="center">
+
+| Cassette Spin | General Gameplay |
+| :---: | :---: |
+| <img src="Cassette%20Spin.gif" width="400" alt="Cassette Spin" /> | <img src="General%20Gameplay.gif" width="400" alt="General Gameplay" /> |
+
+</div>
+
+---
+
 ## Key Features
 - **3 Game Modes:**
   - **Normal Mode:** Arcade highway run cycling through synthwave biomes & cities, with obstacles, boosts, shields/2X pickups, high-score tracking (`scores.cfg`), optional **Road Curves**, and classic arcade locks (`Grid Scroll Speed` & `Max Accel Mult` locked to mode defaults).

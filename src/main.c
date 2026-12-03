@@ -1241,17 +1241,19 @@ int main(int argc, char *argv[]) {
 
     usb_mode_ensure_folders();
 
-    /* Load kernel hardware volume monitor PRX from the game's EBOOT folder (optional) */
-    char prx_path[288];
-    config_app_path(prx_path, sizeof(prx_path), "volmon.prx");
-    SceUID vmod = kuKernelLoadModule(prx_path, 0, NULL);
-    if (vmod < 0) {
-        vmod = kuKernelLoadModule("volmon.prx", 0, NULL);
-    }
-    if (vmod >= 0) {
-        int mstat = 0;
-        if (sceKernelStartModule(vmod, 0, NULL, &mstat, NULL) >= 0) {
-            g_volmon_ready = 1;
+    /* Load kernel hardware volume monitor PRX on real PSP hardware (skip in PPSSPP emulator) */
+    if (sceIoDevctl("emulator:", 3, NULL, 0, NULL, 0) != 0) {
+        char prx_path[288];
+        config_app_path(prx_path, sizeof(prx_path), "volmon.prx");
+        SceUID vmod = kuKernelLoadModule(prx_path, 0, NULL);
+        if (vmod < 0) {
+            vmod = kuKernelLoadModule("volmon.prx", 0, NULL);
+        }
+        if (vmod >= 0) {
+            int mstat = 0;
+            if (sceKernelStartModule(vmod, 0, NULL, &mstat, NULL) >= 0) {
+                g_volmon_ready = 1;
+            }
         }
     }
 

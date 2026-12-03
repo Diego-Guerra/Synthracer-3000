@@ -36,8 +36,14 @@ int volmon_get_state(unsigned int *out_btns, int *out_vol) {
 }
 
 int module_start(SceSize args, void *argp) {
-    g_impose_get_param = (ImposeGetParamFn)sctrlHENFindFunction(
+    u32 addr = (u32)sctrlHENFindFunction(
         "sceImpose_Driver", "sceImpose_driver", 0xDC3BECFF);
+    /* Reject NULL and PSP error codes (0x80xxxxxx); valid kernel code lives in 0x88000000..0x8BFFFFFF. */
+    if ((addr & 0xFC000000u) == 0x88000000u) {
+        g_impose_get_param = (ImposeGetParamFn)addr;
+    } else {
+        g_impose_get_param = NULL;
+    }
     return 0;
 }
 
